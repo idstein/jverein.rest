@@ -185,39 +185,100 @@ Artefaktpfad, `SystemBean.restart()` rief `System.exit(0)` mit unerreichbarem
 `Application.shutDown()` dahinter, `plugin.xml` sagte Kompatibilität ab
 JVerein 3.1.0 zu, während gegen 4.1.5 gebaut und auf 4.2.2 ausgeliefert wird.
 
-### Stufe 1 — Fundament (teilweise erledigt)
+### Stufe 1 — Fundament (erledigt)
 
-**Fertig und getestet** (43 Tests, alle ohne Jameica lauffähig):
+76 Tests, alle ohne Jameica lauffähig, Laufzeit unter 100 ms.
 
-- `rest/api/Fehlercode.java` — acht stabile Codes, jeder mit der Angabe, ob eine
-  Wiederholung Aussicht auf Erfolg hat. Ohne diese Angabe muss ein automatisierter
-  Aufrufer bei jedem Fehler wiederholen, und genau das erzeugt Doppelbuchungen.
-- `rest/api/Antwort.java` — der Envelope, **ohne Abhängigkeit auf org.json**, damit
-  er ohne Plugin-Jars testbar bleibt. Feldreihenfolge stabil für Golden-File-Tests.
-- `rest/sql/BuchungAbfrage.java` — reiner Query-Builder für die Suche. Erzeugt SQL
-  und Bind-Parameter, führt nichts aus. Deckelt das Limit auf 500.
+**Envelope und Eingabeprüfung** (`rest/api/`)
 
-Gegen die Produktionskopie verifiziert — das erzeugte SQL läuft:
+- `Fehlercode` — acht stabile Codes, jeder mit der Angabe, ob eine Wiederholung
+  Aussicht auf Erfolg hat. Ohne diese Angabe muss ein automatisierter Aufrufer bei
+  jedem Fehler wiederholen, und genau das erzeugt Doppelbuchungen.
+- `Antwort` — der Envelope, **ohne Abhängigkeit auf org.json**, damit er ohne
+  Plugin-Jars testbar bleibt. Die Feldreihenfolge der Map ist stabil, die des
+  ausgelieferten JSON **nicht**: `org.json.JSONObject` hält seine Einträge in einer
+  HashMap. Felder sind am Namen zu erkennen, nicht an der Position.
+- `Parameter` — typisierte Query-Parameter über eine Nachschlagefunktion statt über
+  `HttpServletRequest`, dadurch ohne Servlet-Umgebung prüfbar. Datum als
+  `yyyy-MM-dd` oder `dd.MM.yyyy`, Beträge deutsch wie englisch. Ein angegebener,
+  aber unverständlicher Wert ist ein Fehler und wird nie ersetzt —
+  `ohneBeleg=vielleicht` als `false` zu lesen liefert eine plausible falsche Antwort.
+- `Schluesselkatalog` — liest die Schlüsselverzeichnisse von JVerein per Reflexion.
+  Begründung unten.
 
-| Abfrage | Treffer |
+**Abfragen** (`rest/sql/`) — rein, erzeugen SQL und Bind-Parameter, führen nichts aus.
+
+- `BuchungAbfrage` — die Suche. Limit auf 500 gedeckelt.
+- `StammdatenAbfrage` — Konten, Buchungsarten, Buchungsklassen, Projekte.
+- `Schemapruefung` — die Probe. Der Vertrag ist die Spaltenliste, nicht die
+  Versionsnummer: welche `VERSION`-Nummer zu welcher JVerein-Version gehört, ist
+  nirgends zugesichert, eine geratene Untergrenze würde funktionierende
+  Installationen aussperren. Zwei Tests halten Spaltenliste und Abfragen zusammen —
+  eine in den Abfragen benutzte, aber nicht deklarierte Spalte fällt auf, und eine
+  deklarierte, die keine Abfrage benutzt, ebenso.
+
+**Endpunkte** (`rest/v1/`)
+
+| Pfad | Zweck |
 |---|---|
-| ohne Kriterien | 4.055 |
-| 2026, Konto 4 | 41 |
-| Betrag 73,00 (Cent-Toleranz) | 33 |
-| Zweck enthält „geldtransit" | 182 |
-| 2026 ohne Beleg | 928 |
+| `buchung/suche` | gefiltert, seitenweise |
+| `buchung/suche/erklaerung` | zeigt das SQL, ohne es auszuführen |
+| `stammdaten` | alles in einem Aufruf, 51 KB in 0,19 s |
+| `stammdaten/{konten,buchungsarten,buchungsklassen,projekte}` | einzeln |
+| `stammdaten/schluessel` | Bedeutung der numerischen Schlüssel |
+| `system/info` | Versionen und Schemazustand |
+| `system/schema`, `system/schema/neu` | Probe, gemerkt bzw. erneut |
+| `system/index/anlegen` | legt den Suchindex an |
 
-Beim Bauen aufgefallen und behoben: das Ant-Test-Target legte keine Zielversion fest
-und erzeugte deshalb Klassendateien in der Version der JDK, mit der Ant zufällig
-läuft (hier 26, während das Plugin auf 17 zielt). Jetzt `release="${define.java.version}"`.
+Gegen die Dev-Instanz gemessen (Kopie mit 3.922 Buchungen):
 
-**Noch offen in Stufe 1:**
+| Aufruf | Ergebnis |
+|---|---|
+| `buchung/suche?von=…&bis=…&ohneBeleg=true&limit=5` | 4,4 KB in 0,09–0,12 s, 928 Treffer |
+| `stammdaten` (Bündel) | 51 KB in 0,19 s |
+| Alt-Endpunkt `buchung/list` | 2.108.680 Bytes in 5,18 s |
 
-- Die v1-Bean, die Envelope und Query-Builder verdrahtet — braucht `org.json` und die
-  Jameica-Jars aus dem Plugin-Verzeichnis
-- Discovery-Endpunkte (Buchungsarten, Buchungsklassen, Konten, Projekte)
-- Startup-Probe (`VERSION` = 507, Spaltenexistenz)
-- Index `IX_JVREST_BUCHUNG_DATUM_KONTO`
+**Startup-Probe.** Läuft über einen Zuhörer auf `SystemMessage.SYSTEM_STARTED`, nicht
+in `Plugin.init()`: dort gibt es die Service-Factory noch nicht, JVerein baut sich
+deshalb im eigenen `init()` eine eigene Instanz des DB-Service und stoppt sie wieder.
+Das nachzumachen hieße, an der einen geteilten Connection zu rütteln, bevor sie jemand
+braucht. Einschränkung: Jameica verschickt diese Nachricht nur im Serverbetrieb, nicht
+in der Oberfläche — verkraftbar, weil die Probe spätestens beim ersten v1-Zugriff läuft.
+Im Log der Dev-Instanz: `jverein.rest: Schema geprueft, Version 507 - keine Befunde`.
+
+**Index.** `IX_JVREST_BUCHUNG_DATUM_KONTO` auf `BUCHUNG(DATUM, KONTO)`. JVerein legt
+auf `DATUM` keinen an, obwohl die Suche danach filtert und sortiert — bestätigt: elf
+Indizes auf `BUCHUNG`, keiner auf `DATUM`. Bewusst **kein Automatismus beim Start**,
+sondern ein eigener Aufruf: es ist eine Schemaänderung an der Datenbank des Vereins.
+Sie ist harmlos und umkehrbar — eigener Namensraum `IX_JVREST_`, jederzeit löschbar —
+aber sie ungefragt beim Hochfahren durchzuführen ist etwas anderes, als sie anzubieten.
+
+#### Beim Umsetzen aufgefallen
+
+**Die Schlüsselklassen von JVerein ändern sich binärinkompatibel.**
+`ArtBuchungsart.getArray()` liefert in 4.2.2 eine `ArrayList`, in der aktuellen Quelle
+ein Array. Gegen die eine übersetzt und mit der anderen betrieben ergibt das einen
+`NoSuchMethodError` — zur Laufzeit, beim ersten Aufruf des Endpunkts, ohne dass beim
+Übersetzen irgendetwas auffällt. Genau so ist es hier passiert: gegen den Quell-Checkout
+gebaut, gegen die installierte 4.2.2 ausgeliefert, Endpunkt mit HTTP 500 gestorben.
+
+Konsequenz: `Schluesselkatalog` stützt sich nur auf das, was über alle betrachteten
+Versionen gleich ist — die `public static final int`-Konstanten und
+`static String get(int)`. Auch einzelne Konstanten werden *gelesen* statt benutzt,
+denn `static final int` wird beim Übersetzen in den Aufrufer kopiert; änderte JVerein
+den Wert, bliebe das hier unbemerkt. Sieben Tests gegen Nachbauten beider Formen.
+
+Daraus folgt für den Betrieb: **gegen die Version übersetzen, die installiert ist.**
+Die CI-Matrix (4.1.5 / 4.2.3 / nightly) fängt genau diesen Fall — sie hätte den
+Bruch beim Übersetzen gegen 4.1.5 gezeigt.
+
+**Zwei Fehler, die erst die Tests zutage gefördert haben:**
+
+- `LocalDate.of` wirft bei `32.01.2026` eine `DateTimeException`, nicht die abgefangene
+  `DateTimeParseException`. Der Fehler wäre als HTTP 500 beim Aufrufer gelandet.
+- `Json` stand im Testpfad, obwohl sie die einzige Klasse mit org.json-Bindung ist —
+  genau deswegen ist sie abgetrennt. Ant-Ausschlussmuster gelten je `srcdir`-Eintrag,
+  nicht ab Projektwurzel.
 
 ### Ursprüngliche Planung Stufe 1 (~2 PT)
 
