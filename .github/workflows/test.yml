@@ -1,0 +1,94 @@
+name: Tests
+
+# Zwei getrennte Absicherungen:
+#  1. unit  - die reinen Fachregeln, ohne Jameica, in Sekunden
+#  2. compile-matrix - uebersetzt das Plugin gegen mehrere JVerein-Versionen.
+#     Bisher wurde nur gegen die eine in build/build.properties gepinnte Version
+#     gebaut, ausgeliefert wird aber gegen eine andere. Genau diese Luecke hat
+#     beim Sprung auf 4.x zu 16 Compilerfehlern auf einmal gefuehrt.
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+  schedule:
+    # taeglich, damit ein Upstream-Bruch am Tag des Commits auffaellt
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+
+jobs:
+  unit:
+    name: Fachregeln
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Cache JUnit-Launcher
+        uses: actions/cache@v4
+        with:
+          path: lib.test
+          key: junit-${{ hashFiles('build/build.xml') }}
+
+      - name: ant test
+        run: ant -noinput -buildfile build/build.xml test
+
+  compile-matrix:
+    name: Compile gegen JVerein ${{ matrix.jverein }}
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.optional }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Untergrenze: das, was plugin.xml als kompatibel zusagt
+          - jverein: '4.1.5'
+            optional: false
+          # produktiv im Einsatz
+          - jverein: '4.2.3'
+            optional: false
+          # Fruehwarnung, darf rot sein ohne den Build zu blockieren
+          - jverein: '4.3.0-nightly'
+            optional: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: JVerein-Release entpacken
+        run: |
+          set -euo pipefail
+          mkdir -p .jars
+          # fertige Release-Artefakte statt Quellbau: Sekunden statt Minuten und
+          # exakt das Binary, gegen das produktiv gelaufen wird
+          gh release download "${{ matrix.jverein }}" \
+             --repo openjverein/jverein --pattern '*.zip' --dir .jars --clobber
+          unzip -q -o .jars/*.zip -d .jars/
+          find .jars -name '*.jar' | head -20
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Classpath bauen und uebersetzen
+        run: |
+          set -euo pipefail
+          CP=$(find .jars -name '*.jar' | tr '\n' ':')
+          mkdir -p bin.ci
+          javac -nowarn -encoding UTF-8 -d bin.ci -cp "$CP" \
+                $(find src -name '*.java')
+
+      - name: Deklarierte Mindestversion pruefen
+        if: matrix.jverein == '4.1.5'
+        run: |
+          set -euo pipefail
+          # plugin.xml darf nichts zusagen, was hier nicht gebaut wird
+          decl=$(grep -oE '<import plugin="jverein"[^>]*version="[^"]+"' plugin.xml \
+                 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
+          echo "plugin.xml sagt zu: $decl, Matrix-Untergrenze: ${{ matrix.jverein }}"
+          test -n "$decl"

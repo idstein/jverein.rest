@@ -185,6 +185,7 @@
 		<delete dir="${project.javadoc}" />
 		<delete dir="${project.zipdir}" />
 		<delete dir="${class.dir}" />
+		<delete dir="${test.class.dir}" />
 	</target>
 
 	<target name="sign" description="signs the jar/zip file">
@@ -238,6 +239,50 @@
 			<param name="url" value="${jameica.webadmin.url}" />
 			<param name="version" value="${jameica.webadmin.version}" />
 		</antcall>
+	</target>
+
+
+	<!--
+	  Tests fuer die reinen Fachregeln unter src/de/jost_net/JVerein/rest/regeln.
+	  Diese Klassen importieren bewusst nichts aus JVerein oder Jameica, damit die
+	  Regeln ohne laufende Instanz und ohne die Plugin-Jars pruefbar sind.
+	  Der Rest des Plugins (Beans) braucht die Jameica-Umgebung und wird hier nicht
+	  getestet - dafuer ist "compile" gegen die Ziel-Version zustaendig.
+	-->
+	<property name="test.src.dir" value="test" />
+	<property name="test.lib.dir" value="lib.test" />
+	<property name="test.class.dir" value="bin.test" />
+	<property name="junit.version" value="1.13.4" />
+	<property name="junit.jar" value="${test.lib.dir}/junit-platform-console-standalone.jar" />
+
+	<target name="test-init" description="Holt den JUnit-Console-Launcher, falls noetig">
+		<mkdir dir="${test.lib.dir}" />
+		<get skipexisting="true" dest="${junit.jar}"
+		     src="https://repo1.maven.org/maven2/org/junit/platform/junit-platform-console-standalone/${junit.version}/junit-platform-console-standalone-${junit.version}.jar" />
+	</target>
+
+	<target name="test-compile" depends="test-init" description="Kompiliert Regeln und Tests">
+		<loadproperties srcFile="${build.dir}/build.properties" />
+		<mkdir dir="${test.class.dir}" />
+		<!-- release statt source/target: legt zusaetzlich die API-Oberflaeche fest.
+		     Ohne Angabe richtet sich die Klassendateiversion nach der JDK, mit der
+		     Ant zufaellig laeuft - hier 26, waehrend das Plugin auf 17 zielt. -->
+		<javac destdir="${test.class.dir}" encoding="UTF-8" includeantruntime="false"
+		       release="${define.java.version}" debug="true" srcdir="src/de/jost_net/JVerein/rest/regeln:src/de/jost_net/JVerein/rest/api:src/de/jost_net/JVerein/rest/sql:${test.src.dir}">
+			<classpath location="${junit.jar}" />
+		</javac>
+	</target>
+
+	<target name="test" depends="test-compile" description="Fuehrt die Unit-Tests aus">
+		<java jar="${junit.jar}" fork="true" failonerror="true">
+			<arg value="execute" />
+			<arg value="--class-path" />
+			<arg value="${test.class.dir}" />
+			<arg value="--scan-class-path" />
+			<arg value="--details=tree" />
+			<arg value="--disable-ansi-colors" />
+			<arg value="--fail-if-no-tests" />
+		</java>
 	</target>
 
 	<target name="build-package">
