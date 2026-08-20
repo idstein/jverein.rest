@@ -13,6 +13,11 @@ import org.json.JSONObject;
  * {@link Antwort}, {@link Fehlercode} und die Regeln bleiben dadurch ohne
  * Bibliotheksabhaengigkeit und ohne Jameica testbar.
  * <p>
+ * Was diese Klasse nicht leisten kann: eine stabile Feldreihenfolge.
+ * {@code JSONObject} haelt seine Eintraege in einer HashMap, die Reihenfolge aus
+ * {@link Antwort#alsMap()} geht dabei verloren. Fuer JSON ist das zulaessig -
+ * ein Aufrufer muss die Felder am Namen erkennen.
+ * <p>
  * Wichtig: {@code RestServiceImpl} setzt {@code application/json} nur fuer
  * {@code JSONObject} und {@code JSONArray}. Alles andere wird per
  * {@code toString()} serialisiert - eine zurueckgegebene Map kommt beim Client

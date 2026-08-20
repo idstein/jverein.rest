@@ -100,8 +100,12 @@ public final class Antwort
 
   /**
    * Flache Abbildung des Envelopes. Die Bean macht daraus ein JSONObject.
-   * Reihenfolge ist stabil (LinkedHashMap), damit Golden-File-Tests moeglich
-   * bleiben.
+   * <p>
+   * Die Reihenfolge hier ist stabil (LinkedHashMap). <em>Auf der Leitung ist sie
+   * es nicht:</em> {@code org.json.JSONObject} haelt seine Eintraege in einer
+   * HashMap und gibt sie in beliebiger Folge aus. Ein Aufrufer muss die Felder
+   * also am Namen erkennen, nicht an der Position - und ein Golden-File-Test auf
+   * die JSON-Zeichenkette waere unzuverlaessig.
    */
   public Map<String, Object> alsMap()
   {

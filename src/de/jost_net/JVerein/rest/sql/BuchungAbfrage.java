@@ -42,13 +42,6 @@ public final class BuchungAbfrage
     }
   }
 
-  /**
-   * Fertiges Statement mit seinen Parametern in Reihenfolge.
-   */
-  public record Abfrage(String sql, List<Object> parameter)
-  {
-  }
-
   private static final String BASIS = """
       SELECT b.id, b.datum, b.betrag, b.zweck, b.name, b.kommentar, b.art,
              b.auszugsnummer, b.blattnummer, b.geprueft, b.splitid, b.splittyp,

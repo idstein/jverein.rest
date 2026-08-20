@@ -1,28 +1,18 @@
 package de.jost_net.JVerein.rest.v1;
 
-import java.math.BigDecimal;
-import java.sql.ResultSet;
-import java.sql.ResultSetMetaData;
-import java.time.LocalDate;
-import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 
 import javax.servlet.http.HttpServletRequest;
 
-import org.json.JSONObject;
-
-import de.jost_net.JVerein.Einstellungen;
 import de.jost_net.JVerein.rest.api.Antwort;
 import de.jost_net.JVerein.rest.api.Fehlercode;
 import de.jost_net.JVerein.rest.api.Json;
+import de.jost_net.JVerein.rest.api.Parameter;
+import de.jost_net.JVerein.rest.api.UngueltigerParameter;
+import de.jost_net.JVerein.rest.sql.Abfrage;
 import de.jost_net.JVerein.rest.sql.BuchungAbfrage;
-import de.jost_net.JVerein.rest.sql.BuchungAbfrage.Abfrage;
 import de.jost_net.JVerein.rest.sql.BuchungAbfrage.Kriterien;
-import de.jost_net.JVerein.rmi.JVereinDBService;
-import de.willuhn.datasource.rmi.ResultSetExtractor;
 import de.willuhn.jameica.webadmin.annotation.Doc;
 import de.willuhn.jameica.webadmin.annotation.Path;
 import de.willuhn.jameica.webadmin.annotation.Request;
@@ -50,6 +40,8 @@ import de.willuhn.logging.Logger;
  * {@code sendError(500)} mit HTML-Seite. Fehler kommen deshalb als HTTP 200 mit
  * {@code ok:false} und einem stabilen Code zurueck, damit ein automatisierter
  * Aufrufer entscheiden kann, ob eine Wiederholung sinnvoll ist.
+ *
+ * @see StammdatenV1Bean fuer die IDs, auf die hier gefiltert wird
  */
 @Doc("Jverein v1: Buchungssuche mit Filtern und Seitenblaetterung")
 public class BuchungV1Bean implements AutoRestBean
@@ -58,8 +50,9 @@ public class BuchungV1Bean implements AutoRestBean
   @Request
   private HttpServletRequest request = null;
 
-  @Doc(value = "Sucht Buchungen. Parameter: von, bis (yyyy-MM-dd), konto, buchungsart, "
-      + "buchungsklasse, betrag, zweck, ohneBeleg (true/false), limit (max 500), offset.",
+  @Doc(value = "Sucht Buchungen. Parameter: von, bis (yyyy-MM-dd oder dd.MM.yyyy), "
+      + "konto, buchungsart, buchungsklasse, betrag, zweck, ohneBeleg (true/false), "
+      + "limit (max 500), offset.",
       example = "jverein/v1/buchung/suche?von=2026-01-01&bis=2026-12-31&ohneBeleg=true")
   @Path("/jverein/v1/buchung/suche$")
   public Object suche()
@@ -68,19 +61,15 @@ public class BuchungV1Bean implements AutoRestBean
     {
       Kriterien k = kriterien();
       Abfrage suche = BuchungAbfrage.suche(k);
-      Abfrage anzahl = BuchungAbfrage.anzahl(k);
 
-      JVereinDBService db = (JVereinDBService) Einstellungen.getDBService();
-      List<Map<String, Object>> zeilen = frage(db, suche);
-      List<Map<String, Object>> summe = frage(db, anzahl);
-
-      long gesamt = summe.isEmpty() ? 0
-          : ((Number) summe.get(0).values().iterator().next()).longValue();
+      List<?> zeilen = Db.liste(suche);
+      long gesamt = Db.zahl(BuchungAbfrage.anzahl(k));
+      List<Object> p = suche.parameter();
 
       return Json.zu(Antwort.erfolg()
           .mit("gesamt", gesamt)
-          .mit("limit", suche.parameter().get(suche.parameter().size() - 2))
-          .mit("offset", suche.parameter().get(suche.parameter().size() - 1))
+          .mit("limit", p.get(p.size() - 2))
+          .mit("offset", p.get(p.size() - 1))
           .mit("buchungen", zeilen));
     }
     catch (UngueltigerParameter e)
@@ -119,123 +108,10 @@ public class BuchungV1Bean implements AutoRestBean
 
   private Kriterien kriterien() throws UngueltigerParameter
   {
-    return new Kriterien(datum("von"), datum("bis"), zahl("konto"),
-        zahl("buchungsart"), zahl("buchungsklasse"), betrag("betrag"),
-        text("zweck"), jaNein("ohneBeleg"), ganzzahl("limit"), ganzzahl("offset"));
-  }
-
-  private static List<Map<String, Object>> frage(JVereinDBService db, Abfrage a)
-      throws Exception
-  {
-    ResultSetExtractor x = rs -> {
-      List<Map<String, Object>> out = new ArrayList<>();
-      ResultSetMetaData md = rs.getMetaData();
-      while (rs.next())
-      {
-        Map<String, Object> zeile = new LinkedHashMap<>();
-        for (int i = 1; i <= md.getColumnCount(); i++)
-        {
-          Object v = rs.getObject(i);
-          // Datum als ISO-String, Betraege bleiben Zahl
-          if (v instanceof java.sql.Date d)
-          {
-            v = d.toLocalDate().toString();
-          }
-          zeile.put(md.getColumnLabel(i).toLowerCase(), v);
-        }
-        out.add(zeile);
-      }
-      return out;
-    };
-    @SuppressWarnings("unchecked")
-    List<Map<String, Object>> r = (List<Map<String, Object>>) db.execute(a.sql(),
-        a.parameter().toArray(), x);
-    return r == null ? List.of() : r;
-  }
-
-  private String text(String name)
-  {
-    String v = request == null ? null : request.getParameter(name);
-    return v == null || v.isBlank() ? null : v.trim();
-  }
-
-  private LocalDate datum(String name) throws UngueltigerParameter
-  {
-    String v = text(name);
-    if (v == null)
-    {
-      return null;
-    }
-    try
-    {
-      return LocalDate.parse(v);
-    }
-    catch (DateTimeParseException e)
-    {
-      throw new UngueltigerParameter(name + " muss im Format yyyy-MM-dd angegeben "
-          + "werden, war: " + v);
-    }
-  }
-
-  private Long zahl(String name) throws UngueltigerParameter
-  {
-    String v = text(name);
-    if (v == null)
-    {
-      return null;
-    }
-    try
-    {
-      return Long.valueOf(v);
-    }
-    catch (NumberFormatException e)
-    {
-      throw new UngueltigerParameter(name + " muss eine Zahl sein, war: " + v);
-    }
-  }
-
-  private Integer ganzzahl(String name) throws UngueltigerParameter
-  {
-    Long l = zahl(name);
-    return l == null ? null : Integer.valueOf(l.intValue());
-  }
-
-  private BigDecimal betrag(String name) throws UngueltigerParameter
-  {
-    String v = text(name);
-    if (v == null)
-    {
-      return null;
-    }
-    try
-    {
-      // beide Schreibweisen zulassen, 73,00 und 73.00
-      return new BigDecimal(v.replace(',', '.'));
-    }
-    catch (NumberFormatException e)
-    {
-      throw new UngueltigerParameter(name + " muss ein Betrag sein, war: " + v);
-    }
-  }
-
-  private Boolean jaNein(String name)
-  {
-    String v = text(name);
-    if (v == null)
-    {
-      return null;
-    }
-    return Boolean.valueOf("true".equalsIgnoreCase(v) || "1".equals(v));
-  }
-
-  /** Nur intern, um Parameterfehler von Serverfehlern zu trennen. */
-  private static class UngueltigerParameter extends Exception
-  {
-    private static final long serialVersionUID = 1L;
-
-    UngueltigerParameter(String meldung)
-    {
-      super(meldung);
-    }
+    Parameter p = new Parameter(request == null ? null : request::getParameter);
+    return new Kriterien(p.datum("von"), p.datum("bis"), p.zahl("konto"),
+        p.zahl("buchungsart"), p.zahl("buchungsklasse"), p.betrag("betrag"),
+        p.text("zweck"), p.jaNein("ohneBeleg"), p.ganzzahl("limit"),
+        p.ganzzahl("offset"));
   }
 }

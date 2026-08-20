@@ -60,7 +60,7 @@ class AntwortTest
   }
 
   @Test
-  @DisplayName("Feldreihenfolge ist stabil")
+  @DisplayName("Feldreihenfolge der Map ist stabil - die des JSON nicht, siehe Json")
   void reihenfolgeStabil()
   {
     Map<String, Object> m = Antwort.fehler(Fehlercode.NICHT_GEFUNDEN, "weg")

@@ -11,7 +11,6 @@ import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import de.jost_net.JVerein.rest.sql.BuchungAbfrage.Abfrage;
 import de.jost_net.JVerein.rest.sql.BuchungAbfrage.Kriterien;
 
 class BuchungAbfrageTest
