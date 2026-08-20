@@ -1,0 +1,333 @@
+# Erweiterung der REST-API — Plan
+
+Stand: 2026-08-19. Geprüft gegen JVerein **4.2.2** (installiert), Jameica-webadmin 2.11.0-nightly,
+H2 1.4.x, gegen eine reale Vereinsdatenbank mit 3.930 Buchungen.
+
+Ziel: Buchungs-CRUD, Jahresabschluss, Wirtschaftsplanung, Anlagen/Anlagenverzeichnis —
+bedienbar durch einen KI-Agenten und robust gegen Änderungen im JVerein-Code.
+
+---
+
+## 0. Entwicklungsumgebung — Regel
+
+**Entwicklung läuft niemals gegen die produktive Instanz oder Datenbank.**
+
+| | Produktion | Entwicklung |
+|---|---|---|
+| Container | der produktive | ein zweiter, eigener |
+| Daten | das Arbeitsverzeichnis | eine Kopie davon (hier 609 MB) |
+| REST | der produktive Port | ein eigener Port |
+| Modus | GUI über VNC | Jameica **Server-Mode** (`-d -n`), ohne X11 |
+
+Die konkreten Namen, Pfade und Adressen stehen bewusst nicht hier, sondern in den
+internen Notizen — dieses Repository ist öffentlich.
+
+Start der Dev-Instanz:
+
+```bash
+JAMEICA_PASSWORD=...   # Masterpasswort, nicht ins Repository
+
+docker run -d --name "$DEV_CONTAINER" -p "$DEV_PORT":8081 \
+  -e JAMEICA_PASSWORD="$JAMEICA_PASSWORD" \
+  -v "$DEV_DATEN":/home/jverein/.jameica \
+  --restart no --entrypoint /bin/bash "$IMAGE" -c "
+    chown -R jverein:jverein /home/jverein/.jameica
+    rm -f /home/jverein/.jameica/jameica.lock
+    su - jverein -c 'cd /opt/jameica && ./jameica.sh -d -n -f /home/jverein/.jameica -p "$JAMEICA_PASSWORD"'"
+```
+
+Server-Mode ist dem GUI-Start vorzuziehen: ohne ihn startet Jameica über `start.sh`
+vor Xvnc und stirbt mit `SWTError: No more handles [gtk_init_check() failed]`.
+
+**Die Kopie enthält bewusst keine Bankzugangsdaten** — `hibiscus/`, die HBCI-Wallets
+und die Backup-Zips sind ausgenommen. Eine Dev-Instanz, die SEPA-Lastschriften
+einreichen könnte, wäre gefährlicher als das Problem, das die Trennung löst.
+
+Sie enthält allerdings **echte Mitgliederdaten**, unanonymisiert. Für einen dauerhaften
+Betrieb wäre das zu klären.
+
+Aufräumen: Container entfernen und das Kopie-Verzeichnis löschen.
+
+
+## 1. Was die Plattform vorgibt
+
+Diese Punkte sind aus Bytecode und Laufzeit verifiziert, nicht angenommen. Sie
+bestimmen das Design stärker als jede Architekturpräferenz.
+
+**Kein HTTP-Verb-Dispatch.** `RestServiceImpl` ruft `request.getMethod()` nie auf.
+`@Path` hat nur `value()`. Verben müssen in den Pfad. Folge: `GET /jverein/mitglied/create`
+**schreibt** — und HTTP-Clients wiederholen GETs automatisch, weil GET als idempotent gilt.
+
+**Routing ohne definierte Reihenfolge.** Die Regexes werden über eine Map-`keySet()`
+iteriert, erster Treffer gewinnt. Zwei überlappende `@Path`-Ausdrücke routen
+nichtdeterministisch.
+
+**Alle Fehler sind HTTP 500 mit HTML.** Es gibt genau einen Fehlerpfad:
+`sendError(500, msg)`. 404, 409 und 422 sind ununterscheidbar. Dass `MitgliedBean`
+teilweise `{"error": …}` mit HTTP 200 zurückgibt, ist deshalb keine Schlamperei,
+sondern die einzige Möglichkeit, strukturiert zu antworten.
+
+**Content-Type nur für JSON-Typen.** `application/json` wird ausschließlich für
+`JSONObject`/`JSONArray` gesetzt, sonst greift `Object.toString()`.
+
+**Eine JDBC-Connection pro JVM — das ist der schwerwiegendste Befund.**
+`DBServiceImpl.getConnection()` cacht nach `getClientIdentifier()`; lokal ist das eine
+Konstante. GUI-Thread und alle Jetty-Worker teilen sich **eine** Verbindung mit
+`autoCommit=false`. `DBTransaction` ist ein statisches, nicht-reentrantes Singleton:
+ein zweites `starten()` loggt nur und kehrt zurück, das erste `commit()` schreibt dann
+die halbfertige Arbeit des anderen mit. Die Transaktionsregistry hat zusätzlich eine
+TTL von 5 Minuten, absolut ab `begin()`.
+
+> Konsequenz: **Transaktionale Isolation zwischen REST und Desktop-GUI existiert nicht.**
+> Keine Architekturvariante ändert das. Wer atomare Aggregat-Operationen verspricht,
+> während die GUI im VNC läuft, verspricht etwas, das die Plattform nicht hergibt.
+
+**ID-Vergabe per `SELECT MAX(id)`**, nicht `getGeneratedKeys()`. Zwei parallele Inserts
+können dieselbe ID lesen.
+
+---
+
+## 2. Architekturentscheidung
+
+Vier Analysen mit gegensätzlichem Auftrag sind unabhängig beim selben Ergebnis gelandet:
+
+**Lesen per SQL, Schreiben über die Fachobjekte.**
+
+### Lesen: `JVereinDBService.execute()`
+
+Das ist öffentliche JVerein-API, läuft über dieselbe Connection und ist damit
+transaktional korrekt eingebettet. Gründe:
+
+- Der heutige Weg (`createList` + `JsonUtil`) erzeugt bei 3.930 Buchungen rund
+  **16.000 Einzelqueries**. `JsonUtil` reflektiert über alle Getter; `getJahresabschluss()`
+  macht pro Zeile ein eigenes SELECT, `getKonto()`/`getSaldo()` ebenso.
+- `JsonUtil` liefert **alles als String**, auch Beträge — für Summen-Invarianten untauglich.
+- Ein Feld-Rename in JVerein ändert die JSON-Antwort **still**. Beim 4.x-Sprung
+  verschwanden so 12 `ktoi*`-Felder ohne einen einzigen Compilerfehler.
+- Es gibt **keinen Index auf `BUCHUNG.DATUM`**. Jede Datumsfilterung ist ein Full Scan.
+
+Deshalb: explizite Projektionen, **eigene** JSON-Feldnamen, ein Roundtrip.
+
+### Schreiben: `BuchungImpl.store()`
+
+`insertCheck()`/`deleteCheck()` enthalten 21 fachliche Regeln, die es nur in Java gibt —
+darunter steuerrelevante wie „Keine manuelle Buchung auf Steuerbuchungsart" und
+„Umsatzsteuer statt Vorsteuer gewählt". Eine Zweitimplementierung in SQL würde bei
+jedem JVerein-Update auseinanderlaufen, ohne dass etwas bricht.
+
+Statt eines selbstgebauten `allowClosedYear` ist `updateForced()`/`deleteForced()` zu
+verwenden — der von JVerein vorgesehene Escape-Hatch.
+
+### Verworfen: Invarianten per DB-Constraint
+
+Experimentell gegen die Produktionskopie geprüft:
+
+| Versuch | Ergebnis |
+|---|---|
+| `CHECK` mit Subquery auf Splitsumme | H2 wertet **nur die geänderte Zeile** aus. Typ-3-Betrag ändern oder löschen wird **akzeptiert** — falsche Sicherheit |
+| Trigger auf Splitgruppe | funktioniert, **legt aber JVereins eigenen Split-Dialog lahm**, weil `SplitbuchungsContainer` zeilenweise schreibt |
+| `DEFERRABLE` Constraints | von H2 1.4.199 nicht unterstützt |
+| exakte Geldgleichheit | unmöglich, `BETRAG` ist `DOUBLE` (reale Drift: 2·10⁻¹² auf 15.000 €) |
+
+Die Datenbank hat **0 CHECK-Constraints auf 592 Spalten**. Erzwingbar sind nur
+zeilenlokale Bedingungen (`splittyp ∈ {1,2,3}`, `splittyp=1 ⇒ splitid=id`) — und die
+sind nicht das Problem.
+
+### Leitsatz: Befund statt Vorbedingung
+
+**Invarianten, die die GUI verletzen kann, dürfen keine Vorbedingung sein.**
+Eine API, die 422 wirft, weil ein Geldtransit unpaarig ist, sperrt genau Buchung 6373
+aus — die, die repariert werden muss. Solche Regeln gehören in Prüf-Endpunkte
+(read-only Report), nicht in Schreib-Wächter.
+
+Belege aus dem Bestand, die das erzwingen:
+
+- Geldtransit hat **keinen Verknüpfungsschlüssel**. 686 Buchungen der Buchungsart 13720,
+  keine einzige verknüpft. `DEPENDENCYID` ist ausschließlich NULL oder −1 und
+  anderweitig belegt. Die Paarigkeit existiert nur als Absicht.
+- **4 von 16 Abrechnungsläufen** sind unausgeglichen (Lauf 5: +5.096,00 · Lauf 14: +273,00
+  ohne jede Gegenbuchung · Lauf 51: −37,00 · Lauf 55: +72,00).
+- **198 Vorzeichenverstöße** (166 Einnahmearten mit negativem, 32 Ausgabearten mit
+  positivem Betrag).
+- `BUCHUNG.ABSCHLUSS` sieht aus wie die Abschluss-Sperre, ist aber nur in 8 von 3.930
+  Zeilen gesetzt. Die echte Sperre ist ein Datums-Range-Lookup in
+  `BuchungImpl.getJahresabschluss()`.
+
+### Nicht nachbauen
+
+`AfaUtil` hat einen Konstruktor, der die gesamte Arbeit tut, alles andere ist `private`,
+liegt im GUI-Package und koppelt an `ProgressMonitor`/SWT. Es gibt **keine
+wiederverwendbare API für die Abschreibungsberechnung** — für niemanden. Anlagen-Endpunkte
+dürfen den Jahresabschluss nur **anstoßen**. Dasselbe gilt für die Beitragsberechnung
+(`AbrechnungSEPA`, Altersstaffeln, Familienbeiträge).
+
+---
+
+## 3. Stufenplan
+
+### Stufe 0 — Absicherung ✔ erledigt
+
+Voraussetzung für alles Weitere, weil Fachregeln, die erst in Beans verwoben sind,
+nur noch mit laufender Instanz testbar wären.
+
+- `src/de/jost_net/JVerein/rest/regeln/` — `Cent`, `SplitRegel`, `Abschlusssperre`,
+  `TransitRegel`. **Ohne jeden JVerein-/Jameica-Import.**
+- `test/` — 25 JUnit-5-Tests gegen echte Datensätze, Laufzeit 35 ms
+- Ant-Targets `test-init` / `test-compile` / `test`; `lib.test` und `bin.test` waren
+  in `.gitignore` bereits vorgesehen
+- `.github/workflows/test.yml` — Job `unit` plus `compile-matrix` gegen
+  4.1.5 / 4.2.3 / 4.3.0-nightly (letzteres `continue-on-error`, täglicher Cron).
+  Die Matrix lädt fertige Release-Zips statt Quellbau.
+
+Nebenbei behoben: `zusatzfelderList` gab eine `HashMap` zurück (kein JSON),
+beide Release-Workflows referenzierten falsche Step-IDs und einen falschen
+Artefaktpfad, `SystemBean.restart()` rief `System.exit(0)` mit unerreichbarem
+`Application.shutDown()` dahinter, `plugin.xml` sagte Kompatibilität ab
+JVerein 3.1.0 zu, während gegen 4.1.5 gebaut und auf 4.2.2 ausgeliefert wird.
+
+### Stufe 1 — Fundament (teilweise erledigt)
+
+**Fertig und getestet** (43 Tests, alle ohne Jameica lauffähig):
+
+- `rest/api/Fehlercode.java` — acht stabile Codes, jeder mit der Angabe, ob eine
+  Wiederholung Aussicht auf Erfolg hat. Ohne diese Angabe muss ein automatisierter
+  Aufrufer bei jedem Fehler wiederholen, und genau das erzeugt Doppelbuchungen.
+- `rest/api/Antwort.java` — der Envelope, **ohne Abhängigkeit auf org.json**, damit
+  er ohne Plugin-Jars testbar bleibt. Feldreihenfolge stabil für Golden-File-Tests.
+- `rest/sql/BuchungAbfrage.java` — reiner Query-Builder für die Suche. Erzeugt SQL
+  und Bind-Parameter, führt nichts aus. Deckelt das Limit auf 500.
+
+Gegen die Produktionskopie verifiziert — das erzeugte SQL läuft:
+
+| Abfrage | Treffer |
+|---|---|
+| ohne Kriterien | 4.055 |
+| 2026, Konto 4 | 41 |
+| Betrag 73,00 (Cent-Toleranz) | 33 |
+| Zweck enthält „geldtransit" | 182 |
+| 2026 ohne Beleg | 928 |
+
+Beim Bauen aufgefallen und behoben: das Ant-Test-Target legte keine Zielversion fest
+und erzeugte deshalb Klassendateien in der Version der JDK, mit der Ant zufällig
+läuft (hier 26, während das Plugin auf 17 zielt). Jetzt `release="${define.java.version}"`.
+
+**Noch offen in Stufe 1:**
+
+- Die v1-Bean, die Envelope und Query-Builder verdrahtet — braucht `org.json` und die
+  Jameica-Jars aus dem Plugin-Verzeichnis
+- Discovery-Endpunkte (Buchungsarten, Buchungsklassen, Konten, Projekte)
+- Startup-Probe (`VERSION` = 507, Spaltenexistenz)
+- Index `IX_JVREST_BUCHUNG_DATUM_KONTO`
+
+### Ursprüngliche Planung Stufe 1 (~2 PT)
+
+**`/jverein/v1/` für alles Neue.** Kostet beim Schreiben eines Regex null und ist
+später nicht nachrüstbar — bestehende Pfade lassen sich nicht rückwirkend versionieren.
+
+**Einheitlicher Fehler-Envelope.** Weil die Plattform bei jeder Exception hart
+`sendError(500)` macht, ist der einzige Weg zu strukturierten Fehlern: **nicht werfen**,
+sondern HTTP 200 mit
+
+```json
+{ "ok": false, "code": "ABSCHLUSS_GESPERRT", "message": "...", "details": { } }
+```
+
+Heute existieren vier verschiedene Antwortformen in fünf Beans. Für einen Agenten sind
+das vier Fallunterscheidungen, die er raten muss.
+
+**Suche per SQL** — `von`, `bis`, `konto`, `buchungsart`, `betrag`, `zweck~`,
+`ohneBeleg`, `limit`/`offset`. Dazu ein Index außerhalb des JVerein-Namensraums:
+
+```sql
+CREATE INDEX IF NOT EXISTS IX_JVREST_BUCHUNG_DATUM_KONTO ON BUCHUNG(DATUM, KONTO);
+```
+
+**Discovery-Endpunkte** für Buchungsarten, Buchungsklassen, Konten, Projekte. Ohne sie
+muss ein Agent IDs raten oder hartkodieren.
+
+**Startup-Probe.** `SELECT VERSION FROM VERSION` (Ist: 507) gegen eine erwartete Spanne,
+plus Existenzprüfung aller in `addFilter`-Strings benutzten Spalten. Das ist der einzige
+billige Detektor für stille Schema-Brüche — `Update0499` hat `mitgliedskonto` zu
+`sollbuchung` umbenannt, ein solcher Bruch fällt sonst erst im Betrieb auf.
+
+### Stufe 2 — Schreiben (~2 PT)
+
+**Prozessweiter Schreib-Lock**, plus dokumentierte Einschränkung, dass GUI und REST
+nicht gleichzeitig schreiben dürfen. Bei geteilter Connection und nicht-reentrantem
+`DBTransaction` ist alles andere unehrlich.
+
+**Einzelbuchungen** über `BuchungImpl.store()`, `updateForced()` für Überschreibungen.
+
+**Aggregate als Ganzes, nicht zeilenweise.** Die Schreibeinheit ist das Aggregat:
+
+```
+POST /jverein/v1/buchung/{id}/split      ← vollständiger Soll-Zustand der Gruppe
+POST /jverein/v1/buchung/transfer        ← beide Seiten oder keine
+```
+
+Der Server bildet die Differenz und wendet sie in einer Transaktion an. Teil hinzufügen,
+ändern und entfernen sind damit **dieselbe Operation** — kein Zwischenzustand, keine
+Reihenfolgeabhängigkeit, kein halbfertiges Aggregat bei Abbruch. Buchungen, die zu einer
+Splitgruppe gehören, dürfen über `update/{id}` **nicht** änderbar sein.
+
+Validierung über `SplitRegel` / `TransitRegel` aus Stufe 0, vor dem Commit.
+
+**Idempotenz.** Ein `clientRef`, das der Server speichert; bei Wiederholung wird
+dieselbe Buchung zurückgegeben. Inhaltsbasiertes Hashing scheidet aus: 222 Buchungen
+teilen sich `(konto, datum, betrag, zweck)`.
+
+**Dry-Run.** `?dryRun=true` ruft dieselben Regelfunktionen ohne `store()`.
+
+### Stufe 3 — restliche Entitäten (~2 PT)
+
+Jahresabschluss (3 Datensätze), Wirtschaftsplan + Items (2 / 76), Anlagen (17).
+
+**Anlagen sind keine eigene Entität** — eine Anlage ist ein `Konto` mit den Afa-Feldern.
+Nicht auf die `2` filtern, sondern auf `Kontoart.ANLAGE`: das Enum hat ein explizites
+`getKey()`, die Keys sind nicht an die Ordinals gebunden. Eine hartkodierte `2` liefert
+bei Umnummerierung **still** das falsche Konto.
+
+`Wirtschaftsplan.getBezeichung()` trägt einen Tippfehler im Interface, während der
+Setter `setBezeichnung` heißt. Repariert JVerein das, ändert sich der API-Vertrag
+still — ein Grund mehr für explizite Feldnamen.
+
+### Prüf-Endpunkte (~0,5 PT)
+
+Read-only, keine Wächter:
+
+```
+GET /jverein/v1/pruefung/geldtransit?jahr=   Salden je Jahr und Buchungsklasse
+GET /jverein/v1/pruefung/splits              strukturell defekte Gruppen
+GET /jverein/v1/pruefung/abrechnungslauf     Gegenbuchung vs. Einzelbuchungen
+```
+
+Genau diese drei Abfragen haben die realen Fehler gefunden.
+
+---
+
+## 4. Offene Entscheidungen
+
+- **`pom.xml`** ist eine Kopie von JVereins eigener POM (`io.github.openjverein:jverein:3.3.0`),
+  führt weder jverein noch webadmin als Abhängigkeit und baut nichts. Löschen oder zu
+  einer echten Plugin-POM machen?
+- **`jameica.webadmin.version=master`** in `build.properties` ist ein unpinnter Branch
+  als Build-Input. Solange das so ist, ist jeder rote Build mehrdeutig.
+- **Verb-Semantik.** Schreibende Endpunkte sind per GET erreichbar. Ein eigener
+  Verb-Guard (Ablehnen, wenn `getMethod()` nicht POST ist) wäre möglich, ist aber
+  Mehraufwand gegen die Plattform.
+
+---
+
+## 5. Nicht tun
+
+- Trigger oder CHECK-Constraints für Aggregate — getestet, brechen JVereins GUI oder
+  erzeugen falsche Sicherheit
+- Invarianten als Vorbedingung erzwingen — sperrt reparaturbedürftige Daten aus
+- AfA oder Beitragsberechnung nachbauen
+- `JsonUtil` für neue Endpunkte verwenden — für den Bestand bleibt es, für Neues
+  explizite Writer
+- Statische `SimpleDateFormat` — nicht thread-sicher, webadmin bedient nebenläufig
+  (`BuchungBean` hat heute einen)
+- Nach dem Upload per Doc-ID löschen — die Reihenfolge „erst anlegen, dann alte ID
+  löschen" hat real den gerade angelegten Datensatz entfernt. Ursache ungeklärt;
+  bis dahin: erst löschen, dann anlegen.
