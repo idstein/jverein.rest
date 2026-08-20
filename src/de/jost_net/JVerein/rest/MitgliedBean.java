@@ -6,9 +6,7 @@ import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 import javax.mail.internet.AddressException;
 import javax.servlet.http.HttpServletRequest;
@@ -217,35 +215,48 @@ public class MitgliedBean implements AutoRestBean
   @Path("/jverein/mitglied/([0-9]{1,8})/zusatzfelder$")
   public Object zusatzfelderList(String id) throws Exception
   {
-    Map<String, Object> o = new HashMap<String, Object>();
+    // JSONObject statt Map: RestServiceImpl setzt Content-Type application/json nur
+    // fuer JSONObject/JSONArray. Eine Map wird per toString() serialisiert und kommt
+    // beim Client als "{a=1, b=2}" an - kein gueltiges JSON.
+    JSONObject o = new JSONObject();
+    // lokal, nicht als static: SimpleDateFormat ist nicht thread-sicher und
+    // webadmin bedient Requests nebenlaeufig.
+    SimpleDateFormat isoDate = new SimpleDateFormat("yyyy-MM-dd");
     DBIterator<Zusatzfelder> it = Einstellungen.getDBService()
         .createList(Zusatzfelder.class);
     it.addFilter("mitglied = ?", id);
     while (it.hasNext())
     {
       Zusatzfelder z = it.next();
-      z.getFelddefinition().getLabel();
+      String name = z.getFelddefinition().getName();
       switch (z.getFelddefinition().getDatentyp())
       {
         case Datentyp.DATUM:
-          o.put(z.getFelddefinition().getName(), z.getFeldDatum());
+          Date d = z.getFeldDatum();
+          o.put(name, d == null ? JSONObject.NULL : isoDate.format(d));
           break;
         case Datentyp.GANZZAHL:
-          o.put(z.getFelddefinition().getName(), z.getFeldGanzzahl());
+          o.put(name, opt(z.getFeldGanzzahl()));
           break;
         case Datentyp.JANEIN:
-          o.put(z.getFelddefinition().getName(), z.getFeldJaNein());
+          o.put(name, opt(z.getFeldJaNein()));
           break;
         case Datentyp.WAEHRUNG:
-          o.put(z.getFelddefinition().getName(), z.getFeldWaehrung());
+          o.put(name, opt(z.getFeldWaehrung()));
           break;
         case Datentyp.ZEICHENFOLGE:
-          o.put(z.getFelddefinition().getName(), z.getFeld());
+          o.put(name, opt(z.getFeld()));
           break;
       }
     }
 
     return o;
+  }
+
+  /** JSONObject.put(String,Object) wirft bei null nicht, entfernt aber den Key. */
+  private static Object opt(Object value)
+  {
+    return value == null ? JSONObject.NULL : value;
   }
 
   /**

@@ -10,6 +10,7 @@ import org.json.JSONObject;
 import de.willuhn.jameica.backup.BackupEngine;
 import de.willuhn.jameica.backup.BackupFile;
 import de.willuhn.jameica.system.Application;
+import de.willuhn.logging.Logger;
 import de.willuhn.jameica.webadmin.annotation.Doc;
 import de.willuhn.jameica.webadmin.annotation.Path;
 import de.willuhn.jameica.webadmin.rest.AutoRestBean;
@@ -39,11 +40,16 @@ public class SystemBean implements AutoRestBean
         try
         {
           Thread.sleep(1000);
-          System.exit(0);
-        }
-        catch (Exception e)
-        {
+          // Application.shutDown() statt System.exit(0): nur so werden die
+          // Plugin-Services geordnet gestoppt und die jameica.lock entfernt.
+          // System.exit() als erster Aufruf war unerreichbarer Code danach -
+          // exit() wirft nicht, der catch-Zweig lief nie.
           Application.shutDown();
+        }
+        catch (Throwable t)
+        {
+          Logger.error("geordneter Shutdown fehlgeschlagen, erzwinge Exit", t);
+          System.exit(1);
         }
       }
     }).start();

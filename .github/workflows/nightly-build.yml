@@ -66,5 +66,5 @@ jobs:
         tag_name: ${{ steps.jverein-rest.outputs.selected_version }}
         prerelease: true
         name: Release ${{ steps.jverein-rest.outputs.selected_version }}
-        files: ./jverein/${{ steps.jvereinrest.outputs.selected_path }}
+        files: ./jverein.rest/${{ steps.jverein-rest.outputs.selected_path }}
         generate_release_notes: false

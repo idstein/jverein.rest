@@ -10,9 +10,9 @@
   <homepage validate="true">https://github.com/openjverein/jverein.rest</homepage>
   <license>GPL - http://www.gnu.org/copyleft/gpl.html</license>
 
-  <requires jameica="2.10.0+">
+  <requires jameica="2.12+">
 
-    <import plugin="jverein"         version="3.1.0+"/>
+    <import plugin="jverein"         version="4.1.0+"/>
 
     <!-- Plattform-Erweiterungen -->
     <import plugin="jameica.webadmin" version="2.10.0+"/>
