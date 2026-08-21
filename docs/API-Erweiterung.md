@@ -311,33 +311,92 @@ plus Existenzprüfung aller in `addFilter`-Strings benutzten Spalten. Das ist de
 billige Detektor für stille Schema-Brüche — `Update0499` hat `mitgliedskonto` zu
 `sollbuchung` umbenannt, ein solcher Bruch fällt sonst erst im Betrieb auf.
 
-### Stufe 2 — Schreiben (~2 PT)
+### Stufe 2 — Schreiben (erledigt)
 
-**Prozessweiter Schreib-Lock**, plus dokumentierte Einschränkung, dass GUI und REST
-nicht gleichzeitig schreiben dürfen. Bei geteilter Connection und nicht-reentrantem
-`DBTransaction` ist alles andere unehrlich.
+| Pfad | Zweck |
+|---|---|
+| `buchung/anlegen` | einzelne Buchung |
+| `buchung/{id}/aendern` | nur angegebene Felder |
+| `buchung/{id}/loeschen` | entfernt auch die Belege aus dem Archiv |
+| `buchung/{id}/split` | vollständiger Soll-Zustand der Gruppe |
+| `buchung/transfer` | beide Seiten einer Umbuchung |
 
-**Einzelbuchungen** über `BuchungImpl.store()`, `updateForced()` für Überschreibungen.
+Alle nehmen Query-Parameter **oder** einen JSON-Körper (der Körper hat Vorrang),
+alle kennen `dryRun=true` und `clientRef`.
 
-**Aggregate als Ganzes, nicht zeilenweise.** Die Schreibeinheit ist das Aggregat:
+**Schreib-Lock.** `DBTransaction` ist ein statischer Singleton mit *einem* Feld und
+ohne jeden Thread-Schutz. Läuft schon eine Transaktion, meldet `starten()` nur
+„läuft bereits" und kehrt zurück — das eigene `commit()` macht dann die fremde,
+womöglich halbfertige Transaktion dauerhaft. Jetty bedient nebenläufig, das ist
+kein theoretischer Fall. Dazu vergibt JVerein IDs per `SELECT MAX(id)`.
 
-```
-POST /jverein/v1/buchung/{id}/split      ← vollständiger Soll-Zustand der Gruppe
-POST /jverein/v1/buchung/transfer        ← beide Seiten oder keine
-```
+Deshalb eine faire prozessweite Sperre um jeden Schreibvorgang, mit 5 s Wartezeit,
+danach `SCHREIBZUGRIFF_BELEGT` (wiederholbar). Gemessen: acht gleichzeitige
+`anlegen`-Aufrufe ergaben acht Buchungen mit acht verschiedenen IDs.
 
-Der Server bildet die Differenz und wendet sie in einer Transaktion an. Teil hinzufügen,
-ändern und entfernen sind damit **dieselbe Operation** — kein Zwischenzustand, keine
-Reihenfolgeabhängigkeit, kein halbfertiges Aggregat bei Abbruch. Buchungen, die zu einer
-Splitgruppe gehören, dürfen über `update/{id}` **nicht** änderbar sein.
+**Was die Sperre nicht kann:** die Oberfläche von JVerein kennt sie nicht. Als
+Milderung prüft jeder Schreibvorgang vorher per Reflexion auf `DBTransaction`, ob
+bereits eine fremde Transaktion läuft, und lehnt dann ab. Der Blick ist lesend und
+abgesichert; ist er nicht möglich, gilt wieder nur die eigene Sperre. Gegen die
+installierte 4.2.2 funktioniert er — im Log steht kein einziges
+„nicht feststellbar".
 
-Validierung über `SplitRegel` / `TransitRegel` aus Stufe 0, vor dem Commit.
+**Aggregate als Ganzes.** `SplitPlan` bildet die Differenz zwischen Ist und Soll.
+Teil hinzufügen, ändern und entfernen sind damit derselbe Aufruf; es gibt keinen
+Zwischenzustand, in dem die Summenbedingung verletzt ist. Die Gegenbuchung gibt der
+Aufrufer nie an — sie wird abgeleitet wie in `SplitbuchungsContainer`. Eine leere
+Teileliste löst die Gruppe auf. Buchungen einer Gruppe sind über `aendern` und
+`loeschen` gesperrt, mit Verweis auf den Split-Endpunkt.
 
-**Idempotenz.** Ein `clientRef`, das der Server speichert; bei Wiederholung wird
-dieselbe Buchung zurückgegeben. Inhaltsbasiertes Hashing scheidet aus: 222 Buchungen
-teilen sich `(konto, datum, betrag, zweck)`.
+Die zwei Befundlisten sind der Kern: `befundeSoll` verhindert das Schreiben,
+`befundeIst` nicht. Eine kaputte Gruppe wie 8516/8906 — Teil mit `splitid`, aber
+ohne Gegenbuchung — bleibt damit reparierbar und wird beim Reparieren geheilt,
+statt ausgesperrt zu werden.
 
-**Dry-Run.** `?dryRun=true` ruft dieselben Regelfunktionen ohne `store()`.
+**Transfer.** Eine Angabe, zwei Buchungen, ein Schreibvorgang. Die Richtung steckt
+in `vonKonto`/`nachKonto`, nicht im Vorzeichen; ein negativer Betrag wird abgelehnt,
+weil es sonst zwei Schreibweisen für dieselbe Umbuchung gäbe. Grund für den eigenen
+Endpunkt: die beiden Seiten sind im Schema durch nichts verbunden. Wer sie einzeln
+anlegt und beim zweiten Aufruf abbricht, hinterlässt genau das, was als Buchung 6373
+in den Echtdaten liegt und den Geldtransit-Saldo 2025 auf −73,00 hält.
+
+**Idempotenz.** `clientRef` vom Aufrufer, nicht aus dem Inhalt gehasht — 222
+Buchungen teilen sich Konto, Datum, Betrag und Zweck. Gemerkt werden nur Erfolge und
+erst nach dem Commit: davor gemerkt bekäme eine Wiederholung eine Erfolgsmeldung für
+etwas, das nie geschrieben wurde. Nur im Arbeitsspeicher, 24 h, höchstens 1000
+Einträge.
+
+#### Gegen die Dev-Instanz durchgespielt
+
+| Fall | Ergebnis |
+|---|---|
+| `dryRun` beim Anlegen | nichts geschrieben |
+| Pflichtfelder fehlen | `PFLICHTFELD_FEHLT`, drei einzelne Befunde |
+| Wiederholung mit gleichem `clientRef` | dieselbe Antwort, `wiederholung:true`, 1 Buchung |
+| Splitgruppe anlegen | Typ 1/2/3 mit korrekter Summe |
+| Gruppe umbauen | ein Aufruf: AENDERN + ANLEGEN + LOESCHEN |
+| Teil einzeln ändern | `FACHLICH_ABGELEHNT` mit Verweis auf `/split` |
+| Gruppe auflösen | `splitid` und `splittyp` wieder leer |
+| Buchung in abgeschlossenes Jahr | `FACHLICH_ABGELEHNT`, nichts geschrieben |
+| Split mit Teil in abgeschlossenem Jahr | Rollback, keine halbe Gruppe |
+| 8 gleichzeitige Schreibzugriffe | 8 Buchungen, 8 verschiedene IDs |
+
+Danach alle Probedaten wieder gelöscht.
+
+#### Bewusst nicht geschrieben
+
+`abschluss`, `abrechnungslauf`, `sollbuchung`, `spendenbescheinigung`, `splitid` und
+`splittyp` sind über `anlegen`/`aendern` nicht setzbar. Sie gehören Vorgängen, die
+JVerein selbst führt; wer sie von außen setzen könnte, könnte einen Abrechnungslauf
+zerlegen, ohne dass etwas fehlschlägt.
+
+#### Offen aus Stufe 2
+
+- **Verb-Semantik.** `anlegen`, `loeschen` und `transfer` sind weiterhin per GET
+  erreichbar — die Plattform wertet die Methode nicht aus. Ein eigener Wächter wäre
+  möglich, siehe offene Entscheidungen.
+- **Textfeld leeren** geht nur über den JSON-Körper mit `""`. In Query-Parametern ist
+  leer von nicht angegeben nicht unterscheidbar.
 
 ### Stufe 3 — restliche Entitäten (~2 PT)
 
