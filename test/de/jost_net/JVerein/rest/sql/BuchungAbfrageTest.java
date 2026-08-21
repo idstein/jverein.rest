@@ -145,4 +145,16 @@ class BuchungAbfrageTest
     assertEquals("SELECT COUNT(*) AS anzahl FROM buchung b", a.sql());
     assertTrue(a.parameter().isEmpty());
   }
+
+  @Test
+  @DisplayName("Splitgruppe wird ueber id ODER splitid gesucht")
+  void splitgruppe()
+  {
+    Abfrage a = BuchungAbfrage.splitgruppe(8516);
+    // Eine defekte Hauptbuchung kann ihre eigene splitid nicht gesetzt haben -
+    // Fall 8516 in den Echtdaten. Nur ueber splitid gesucht fehlte der Kopf.
+    assertTrue(a.sql().contains("b.id = ? OR b.splitid = ?"), a.sql());
+    assertEquals(List.of(8516L, 8516L), a.parameter());
+    assertFalse(a.sql().contains("LIMIT"), "eine Gruppe wird immer ganz gebraucht");
+  }
 }

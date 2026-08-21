@@ -154,6 +154,24 @@ public final class BuchungAbfrage
         List.copyOf(p));
   }
 
+  /**
+   * Alle Zeilen einer Splitgruppe: die Hauptbuchung selbst und alles, was auf
+   * sie zeigt.
+   * <p>
+   * {@code id = ? OR splitid = ?} statt nur {@code splitid = ?}, weil eine
+   * defekte Hauptbuchung ihre eigene {@code splitid} nicht gesetzt haben kann -
+   * genau so liegt der Fall 8516 in den Echtdaten. Wer nur ueber splitid sucht,
+   * bekommt die Gruppe ohne ihren Kopf und haelt sie faelschlich fuer leer.
+   */
+  public static Abfrage splitgruppe(long hauptId)
+  {
+    return new Abfrage("""
+        SELECT b.id, b.splitid, b.splittyp, b.betrag, b.buchungsart, b.konto, b.datum
+          FROM buchung b
+         WHERE b.id = ? OR b.splitid = ?
+         ORDER BY b.splittyp, b.id""", List.of(hauptId, hauptId));
+  }
+
   static int begrenze(Integer limit)
   {
     if (limit == null || limit <= 0)

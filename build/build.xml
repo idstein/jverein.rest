@@ -268,7 +268,7 @@
 		     Ohne Angabe richtet sich die Klassendateiversion nach der JDK, mit der
 		     Ant zufaellig laeuft - hier 26, waehrend das Plugin auf 17 zielt. -->
 		<javac destdir="${test.class.dir}" encoding="UTF-8" includeantruntime="false"
-		       release="${define.java.version}" debug="true" srcdir="src/de/jost_net/JVerein/rest/regeln:src/de/jost_net/JVerein/rest/api:src/de/jost_net/JVerein/rest/sql:${test.src.dir}">
+		       release="${define.java.version}" debug="true" srcdir="src/de/jost_net/JVerein/rest/regeln:src/de/jost_net/JVerein/rest/api:src/de/jost_net/JVerein/rest/sql:src/de/jost_net/JVerein/rest/schreib:${test.src.dir}">
 			<!-- Json ist die einzige Klasse dieser Pakete, die org.json kennt.
 			     Sie bleibt draussen, damit der Testpfad ohne Bibliotheken
 			     auskommt - genau deshalb ist die Uebersetzung dort gebuendelt.

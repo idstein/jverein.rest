@@ -46,6 +46,19 @@ public final class Parameter
     return v == null || v.isBlank() ? null : v.trim();
   }
 
+  /**
+   * Wert ohne die Gleichsetzung von leer und nicht angegeben.
+   * <p>
+   * Beim Suchen ist ein leerer Filter dasselbe wie kein Filter. Beim Schreiben
+   * nicht: dort heisst eine leere Zeichenkette "dieses Textfeld leeren", und nur
+   * ein fehlender Parameter heisst "unveraendert lassen". Ohne diese
+   * Unterscheidung liesse sich ein einmal gesetzter Zweck nie wieder entfernen.
+   */
+  public String roh(String name)
+  {
+    return quelle == null ? null : quelle.apply(name);
+  }
+
   public String pflichtText(String name) throws UngueltigerParameter
   {
     String v = text(name);

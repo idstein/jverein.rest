@@ -167,6 +167,7 @@ class SchemapruefungTest
     sammle(BuchungAbfrage.suche(new BuchungAbfrage.Kriterien(null, null, null, null,
         null, null, null, Boolean.FALSE, null, null)), benutzt);
     sammle(BuchungAbfrage.anzahl(BuchungAbfrage.Kriterien.leer()), benutzt);
+    sammle(BuchungAbfrage.splitgruppe(500), benutzt);
     sammle(StammdatenAbfrage.konten(Boolean.TRUE), benutzt);
     sammle(StammdatenAbfrage.konten(null), benutzt);
     sammle(StammdatenAbfrage.buchungsarten(Boolean.TRUE, 1), benutzt);
