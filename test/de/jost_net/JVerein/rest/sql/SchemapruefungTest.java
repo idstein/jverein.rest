@@ -139,7 +139,8 @@ class SchemapruefungTest
       Map.entry("b", "BUCHUNG"), Map.entry("k", "KONTO"),
       Map.entry("ba", "BUCHUNGSART"), Map.entry("bk", "BUCHUNGSKLASSE"),
       Map.entry("d", "BUCHUNGDOKUMENT"), Map.entry("ja", "JAHRESABSCHLUSS"),
-      Map.entry("p", "PROJEKT"), Map.entry("a", "ABRECHNUNGSLAUF"));
+      Map.entry("p", "PROJEKT"), Map.entry("a", "ABRECHNUNGSLAUF"),
+      Map.entry("w", "WIRTSCHAFTSPLAN"), Map.entry("wi", "WIRTSCHAFTSPLANITEM"));
 
   private static final Pattern SPALTE = Pattern.compile("\\b([a-z]{1,2})\\.([a-z_]+)\\b");
 
@@ -183,6 +184,11 @@ class SchemapruefungTest
     sammle(PruefAbfrage.splitzeilen(), benutzt);
     sammle(PruefAbfrage.abrechnungslaufzeilen(), benutzt);
     sammle(PruefAbfrage.abrechnungslaeufe(), benutzt);
+    sammle(StrukturAbfrage.jahresabschluesse(), benutzt);
+    sammle(StrukturAbfrage.wirtschaftsplaene(), benutzt);
+    sammle(StrukturAbfrage.wirtschaftsplanposten(1L), benutzt);
+    sammle(StrukturAbfrage.wirtschaftsplanposten(null), benutzt);
+    sammle(StrukturAbfrage.anlagen(2), benutzt);
 
     List<String> fehlend = new ArrayList<>();
     for (Map.Entry<String, Set<String>> e : benutzt.entrySet())
@@ -219,6 +225,11 @@ class SchemapruefungTest
     sammle(PruefAbfrage.splitzeilen(), benutzt);
     sammle(PruefAbfrage.abrechnungslaufzeilen(), benutzt);
     sammle(PruefAbfrage.abrechnungslaeufe(), benutzt);
+    sammle(StrukturAbfrage.jahresabschluesse(), benutzt);
+    sammle(StrukturAbfrage.wirtschaftsplaene(), benutzt);
+    sammle(StrukturAbfrage.wirtschaftsplanposten(1L), benutzt);
+    sammle(StrukturAbfrage.wirtschaftsplanposten(null), benutzt);
+    sammle(StrukturAbfrage.anlagen(2), benutzt);
 
     Set<String> ueberfluessig = new TreeSet<>();
     for (Map.Entry<String, Set<String>> e : Schemapruefung.BENOETIGT.entrySet())
