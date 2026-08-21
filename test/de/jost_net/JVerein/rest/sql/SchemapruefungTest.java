@@ -135,9 +135,11 @@ class SchemapruefungTest
   // wieder erst im Betrieb auf.
   // ---------------------------------------------------------------------
 
-  private static final Map<String, String> ALIAS = Map.of("b", "BUCHUNG", "k", "KONTO",
-      "ba", "BUCHUNGSART", "bk", "BUCHUNGSKLASSE", "d", "BUCHUNGDOKUMENT", "ja",
-      "JAHRESABSCHLUSS", "p", "PROJEKT");
+  private static final Map<String, String> ALIAS = Map.ofEntries(
+      Map.entry("b", "BUCHUNG"), Map.entry("k", "KONTO"),
+      Map.entry("ba", "BUCHUNGSART"), Map.entry("bk", "BUCHUNGSKLASSE"),
+      Map.entry("d", "BUCHUNGDOKUMENT"), Map.entry("ja", "JAHRESABSCHLUSS"),
+      Map.entry("p", "PROJEKT"), Map.entry("a", "ABRECHNUNGSLAUF"));
 
   private static final Pattern SPALTE = Pattern.compile("\\b([a-z]{1,2})\\.([a-z_]+)\\b");
 
@@ -174,6 +176,13 @@ class SchemapruefungTest
     sammle(StammdatenAbfrage.buchungsarten(null, 1), benutzt);
     sammle(StammdatenAbfrage.buchungsklassen(), benutzt);
     sammle(StammdatenAbfrage.projekte(), benutzt);
+    sammle(PruefAbfrage.geldtransitSalden(2025, null), benutzt);
+    sammle(PruefAbfrage.geldtransitSalden(null, null), benutzt);
+    sammle(PruefAbfrage.geldtransitBuchungsarten(null), benutzt);
+    sammle(PruefAbfrage.geldtransitBuchungen(2025, null, 50), benutzt);
+    sammle(PruefAbfrage.splitzeilen(), benutzt);
+    sammle(PruefAbfrage.abrechnungslaufzeilen(), benutzt);
+    sammle(PruefAbfrage.abrechnungslaeufe(), benutzt);
 
     List<String> fehlend = new ArrayList<>();
     for (Map.Entry<String, Set<String>> e : benutzt.entrySet())
@@ -203,6 +212,13 @@ class SchemapruefungTest
     sammle(StammdatenAbfrage.buchungsarten(Boolean.TRUE, 1), benutzt);
     sammle(StammdatenAbfrage.buchungsklassen(), benutzt);
     sammle(StammdatenAbfrage.projekte(), benutzt);
+    sammle(PruefAbfrage.geldtransitSalden(2025, null), benutzt);
+    sammle(PruefAbfrage.geldtransitSalden(null, null), benutzt);
+    sammle(PruefAbfrage.geldtransitBuchungsarten(null), benutzt);
+    sammle(PruefAbfrage.geldtransitBuchungen(2025, null, 50), benutzt);
+    sammle(PruefAbfrage.splitzeilen(), benutzt);
+    sammle(PruefAbfrage.abrechnungslaufzeilen(), benutzt);
+    sammle(PruefAbfrage.abrechnungslaeufe(), benutzt);
 
     Set<String> ueberfluessig = new TreeSet<>();
     for (Map.Entry<String, Set<String>> e : Schemapruefung.BENOETIGT.entrySet())

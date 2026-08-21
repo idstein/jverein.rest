@@ -90,6 +90,8 @@ public final class Schemapruefung
         "PROJEKT", "STEUER"));
     m.put("BUCHUNGDOKUMENT", spalten("REFERENZ"));
     m.put("JAHRESABSCHLUSS", spalten("ID", "VON", "BIS"));
+    m.put("ABRECHNUNGSLAUF",
+        spalten("ID", "DATUM", "FAELLIGKEIT", "ZAHLUNGSGRUND", "ABGESCHLOSSEN"));
     m.put("KONTO", spalten("ID", "NUMMER", "BEZEICHNUNG", "KONTOART", "EROEFFNUNG",
         "AUFLOESUNG", "KOMMENTAR", "HIBISCUSID", "BUCHUNGSART"));
     m.put("BUCHUNGSART", spalten("ID", "NUMMER", "BEZEICHNUNG", "ART", "STATUS",
