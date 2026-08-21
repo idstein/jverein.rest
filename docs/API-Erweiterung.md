@@ -390,13 +390,36 @@ Danach alle Probedaten wieder gelöscht.
 JVerein selbst führt; wer sie von außen setzen könnte, könnte einen Abrechnungslauf
 zerlegen, ohne dass etwas fehlschlägt.
 
-#### Offen aus Stufe 2
+#### Verb-Wächter
 
-- **Verb-Semantik.** `anlegen`, `loeschen` und `transfer` sind weiterhin per GET
-  erreichbar — die Plattform wertet die Methode nicht aus. Ein eigener Wächter wäre
-  möglich, siehe offene Entscheidungen.
-- **Textfeld leeren** geht nur über den JSON-Körper mit `""`. In Query-Parametern ist
-  leer von nicht angegeben nicht unterscheidbar.
+Schreibende Endpunkte lehnen `GET`, `HEAD`, `OPTIONS` und `TRACE` ab, mit dem Code
+`METHODE_NICHT_ERLAUBT`. Die Plattform wertet die Methode nicht aus, also tut es die
+v1-Schicht selbst. Warum das nötig ist:
+
+- Ein Vorschau- oder Sicherheitsdienst, der Links abklappert, bucht.
+- Zwischenspeicher und Gegenstellen dürfen ein `GET` von sich aus wiederholen, weil
+  es als unschädlich gilt. Aus einer Wiederholung wird eine zweite Buchung.
+- Die vollständige Angabe steht in der URL und damit in jedem Zugriffsprotokoll.
+
+Geprüft wird gegen die **unschädlichen** Methoden, nicht für eine Liste erlaubter:
+die Regel lautet „auf einer unschädlichen Methode wird nicht geschrieben". Damit sind
+`POST`, `PUT`, `PATCH` und `DELETE` gleichermaßen brauchbar, ohne dass jemand eine
+Liste pflegen muss. Nicht feststellbare Methode gilt als erlaubt — ohne
+Servlet-Umgebung soll die Prüfung nicht alles sperren.
+
+Ein Probelauf (`dryRun=true`) darf per `GET` kommen: er schreibt nichts, und so
+bleibt das Erkunden der Schnittstelle im Browser möglich.
+
+Gemessen: alle fünf Endpunkte per GET abgelehnt, nichts geschrieben; dieselben
+Aufrufe per POST, PATCH und DELETE gehen durch; lesende Endpunkte unverändert.
+
+#### Korrektur: Textfelder leeren geht auch per Query-Parameter
+
+Hier stand, das gehe nur über den JSON-Körper. Das war falsch. Der Servlet-Container
+unterscheidet beides schon: `?zweck=` liefert eine leere Zeichenkette, ein fehlendes
+`zweck` liefert `null`, und `Parameter.roh()` reicht das unverändert durch. Gegen die
+Dev-Instanz nachgeprüft — `?zweck=` leert das Feld, `kommentar` blieb dabei stehen.
+Zwei Tests halten das Verhalten jetzt fest.
 
 ### Stufe 3 — restliche Entitäten (~2 PT)
 
@@ -432,9 +455,10 @@ Genau diese drei Abfragen haben die realen Fehler gefunden.
   einer echten Plugin-POM machen?
 - **`jameica.webadmin.version=master`** in `build.properties` ist ein unpinnter Branch
   als Build-Input. Solange das so ist, ist jeder rote Build mehrdeutig.
-- **Verb-Semantik.** Schreibende Endpunkte sind per GET erreichbar. Ein eigener
-  Verb-Guard (Ablehnen, wenn `getMethod()` nicht POST ist) wäre möglich, ist aber
-  Mehraufwand gegen die Plattform.
+- ~~**Verb-Semantik.**~~ Erledigt in Stufe 2: schreibende v1-Endpunkte lehnen die
+  unschädlichen Methoden ab. Die Altpfade (`mitglied/create`, `system/restart`,
+  `system/backup`) schreiben weiterhin per GET — dort wäre es eine Änderung am
+  bestehenden Vertrag und gehört gesondert entschieden.
 
 ---
 
