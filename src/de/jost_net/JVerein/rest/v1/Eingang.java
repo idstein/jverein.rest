@@ -21,14 +21,18 @@ import de.jost_net.JVerein.rest.schreib.TransferPlan.Angabe;
  * Liest die Eingabe eines schreibenden Aufrufs - aus dem JSON-Koerper, sonst aus
  * den Query-Parametern.
  * <p>
- * Beides, weil die Plattform die HTTP-Methode nicht auswertet: ein Aufruf kann
- * als GET mit Parametern kommen, was fuer eine einzelne Buchung handlich ist,
- * oder als POST mit Koerper, was fuer eine Splitgruppe die einzige brauchbare
- * Form ist - eine Liste laesst sich in Query-Parametern nicht vernuenftig
- * ausdruecken.
+ * Beides, weil die Formen unterschiedlich gut passen: eine einzelne Buchung ist
+ * als Parameterliste handlich, eine Splitgruppe braucht einen Koerper - eine
+ * Liste laesst sich in Query-Parametern nicht vernuenftig ausdruecken. Beides
+ * geht per POST; die Methode prueft {@link de.jost_net.JVerein.rest.api.Methode}.
  * <p>
  * Der Koerper hat Vorrang. Steht ein Feld in beidem, gilt der Koerper; das ist
  * die ausdruecklichere Angabe.
+ * <p>
+ * Leer und nicht angegeben sind hier verschieden - beim Schreiben heisst leer
+ * "dieses Feld leeren". Bei Query-Parametern trennt das der Servlet-Container:
+ * {@code ?zweck=} liefert eine leere Zeichenkette, ein fehlendes {@code zweck}
+ * liefert {@code null}. Im Koerper trennt es {@code JSONObject.NULL}.
  */
 final class Eingang
 {
@@ -56,6 +60,17 @@ final class Eingang
   Parameter parameter()
   {
     return parameter;
+  }
+
+  /** HTTP-Methode, oder {@code null} ohne Servlet-Umgebung. */
+  String methode()
+  {
+    return request == null ? null : request.getMethod();
+  }
+
+  String pfad()
+  {
+    return request == null ? null : request.getRequestURI();
   }
 
   JSONObject koerper()

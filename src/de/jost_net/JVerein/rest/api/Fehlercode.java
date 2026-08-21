@@ -35,6 +35,12 @@ public enum Fehlercode
   /** JVerein hat die Operation abgelehnt (plausi/insertCheck). Wiederholung sinnlos. */
   FACHLICH_ABGELEHNT(false),
 
+  /**
+   * Schreibversuch mit einer Methode, die laut HTTP nichts veraendern darf.
+   * Wiederholung sinnlos - erst die Methode aendern, siehe {@link Methode}.
+   */
+  METHODE_NICHT_ERLAUBT(false),
+
   /** Ein anderer Schreibvorgang laeuft. Wiederholung nach kurzer Wartezeit sinnvoll. */
   SCHREIBZUGRIFF_BELEGT(true),
 

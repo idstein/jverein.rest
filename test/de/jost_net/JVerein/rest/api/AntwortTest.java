@@ -84,7 +84,8 @@ class AntwortTest
     // Die Namen sind Teil des API-Vertrags. Aendert jemand einen, faellt es hier auf.
     List<String> erwartet = List.of("NICHT_GEFUNDEN", "UNGUELTIGE_EINGABE",
         "PFLICHTFELD_FEHLT", "ABSCHLUSS_GESPERRT", "INVARIANTE_VERLETZT",
-        "FACHLICH_ABGELEHNT", "SCHREIBZUGRIFF_BELEGT", "INTERNER_FEHLER");
+        "FACHLICH_ABGELEHNT", "METHODE_NICHT_ERLAUBT", "SCHREIBZUGRIFF_BELEGT",
+        "INTERNER_FEHLER");
     assertEquals(erwartet,
         java.util.Arrays.stream(Fehlercode.values()).map(Enum::name).toList());
   }

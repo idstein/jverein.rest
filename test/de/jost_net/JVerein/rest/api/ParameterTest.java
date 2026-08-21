@@ -103,4 +103,27 @@ class ParameterTest
         () -> Parameter.aus(Map.of()).pflichtText("datei"));
     assertTrue(e.getMessage().contains("datei"), e.getMessage());
   }
+
+  @Test
+  @DisplayName("roh trennt leer von nicht angegeben - beim Schreiben ist das der Unterschied")
+  void rohTrenntLeerVonFehlend()
+  {
+    // Ein Servlet-Container liefert fuer "?zweck=" eine leere Zeichenkette und
+    // fuer ein fehlendes zweck null. text() macht daraus beides null, was beim
+    // Filtern richtig ist. Beim Schreiben waere es falsch: ein einmal gesetzter
+    // Zweck liesse sich dann nie wieder entfernen.
+    assertEquals("", p("zweck", "").roh("zweck"));
+    assertNull(Parameter.aus(Map.of()).roh("zweck"));
+
+    assertNull(p("zweck", "").text("zweck"), "beim Filtern bleibt leer gleich fehlend");
+  }
+
+  @Test
+  @DisplayName("roh laesst den Wert unangetastet, auch die Leerzeichen")
+  void rohTrimmtNicht()
+  {
+    // Wer einen Zweck mit fuehrendem Leerzeichen speichern will, soll das duerfen.
+    assertEquals("  Rechnung  ", p("zweck", "  Rechnung  ").roh("zweck"));
+    assertEquals("Rechnung", p("zweck", "  Rechnung  ").text("zweck"));
+  }
 }

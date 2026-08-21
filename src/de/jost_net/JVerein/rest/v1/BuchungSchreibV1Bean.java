@@ -11,6 +11,7 @@ import javax.servlet.http.HttpServletRequest;
 import de.jost_net.JVerein.rest.api.Antwort;
 import de.jost_net.JVerein.rest.api.Fehlercode;
 import de.jost_net.JVerein.rest.api.Json;
+import de.jost_net.JVerein.rest.api.Methode;
 import de.jost_net.JVerein.rest.api.UngueltigerParameter;
 import de.jost_net.JVerein.rest.regeln.SplitRegel;
 import de.jost_net.JVerein.rest.schreib.BuchungEingabe;
@@ -61,7 +62,7 @@ public class BuchungSchreibV1Bean implements AutoRestBean
       + "buchungsart, buchungsklasse, projekt, kommentar, art, auszugsnummer, "
       + "blattnummer, geprueft, iban. Dazu clientRef und dryRun. Als Query-Parameter "
       + "oder als JSON-Koerper.",
-      example = "jverein/v1/buchung/anlegen?konto=4&datum=2026-08-21&betrag=73,00&zweck=Test&clientRef=abc-1")
+      example = "POST jverein/v1/buchung/anlegen?konto=4&datum=2026-08-21&betrag=73,00&zweck=Test&clientRef=abc-1")
   @Path("/jverein/v1/buchung/anlegen$")
   public Object anlegen()
   {
@@ -77,6 +78,12 @@ public class BuchungSchreibV1Bean implements AutoRestBean
     catch (UngueltigerParameter e)
     {
       return fehlerhafteEingabe(e);
+    }
+
+    Object verweigert = waechter(ein, trocken);
+    if (verweigert != null)
+    {
+      return verweigert;
     }
 
     List<String> befunde = felder.pruefe(LocalDate.now());
@@ -103,7 +110,7 @@ public class BuchungSchreibV1Bean implements AutoRestBean
   @Doc(value = "Aendert eine Buchung. Nur angegebene Felder werden geaendert; eine "
       + "leere Zeichenkette leert ein Textfeld. Buchungen einer Splitgruppe sind hier "
       + "nicht aenderbar - dafuer gibt es .../split.",
-      example = "jverein/v1/buchung/9042/aendern?zweck=Korrigiert")
+      example = "POST jverein/v1/buchung/9042/aendern?zweck=Korrigiert")
   @Path("/jverein/v1/buchung/([0-9]{1,8})/aendern$")
   public Object aendern(String id)
   {
@@ -119,6 +126,12 @@ public class BuchungSchreibV1Bean implements AutoRestBean
     catch (UngueltigerParameter e)
     {
       return fehlerhafteEingabe(e);
+    }
+
+    Object verweigert = waechter(ein, trocken);
+    if (verweigert != null)
+    {
+      return verweigert;
     }
 
     List<String> befunde = felder.pruefeAenderung(LocalDate.now());
@@ -150,7 +163,7 @@ public class BuchungSchreibV1Bean implements AutoRestBean
 
   @Doc(value = "Loescht eine Buchung. Achtung: JVerein entfernt dabei auch die "
       + "angehaengten Belege aus dem Archiv.",
-      example = "jverein/v1/buchung/9042/loeschen?clientRef=abc-2")
+      example = "POST jverein/v1/buchung/9042/loeschen?clientRef=abc-2")
   @Path("/jverein/v1/buchung/([0-9]{1,8})/loeschen$")
   public Object loeschen(String id)
   {
@@ -163,6 +176,12 @@ public class BuchungSchreibV1Bean implements AutoRestBean
     catch (UngueltigerParameter e)
     {
       return fehlerhafteEingabe(e);
+    }
+
+    Object verweigert = waechter(ein, trocken);
+    if (verweigert != null)
+    {
+      return verweigert;
     }
 
     return Schreibvorgang.fuehreAus("buchung/loeschen", ein.clientRef(), () -> {
@@ -195,7 +214,7 @@ public class BuchungSchreibV1Bean implements AutoRestBean
   @Doc(value = "Setzt eine Splitgruppe auf den uebergebenen Soll-Zustand. JSON-Koerper: "
       + "{\"teile\":[{\"id\":502,\"betrag\":60.00},{\"betrag\":40.00,\"buchungsart\":12}]}. "
       + "Die Gegenbuchung wird abgeleitet, nicht angegeben. Leere Liste loest die Gruppe auf.",
-      example = "jverein/v1/buchung/8516/split")
+      example = "POST jverein/v1/buchung/8516/split")
   @Path("/jverein/v1/buchung/([0-9]{1,8})/split$")
   public Object split(String id)
   {
@@ -213,6 +232,12 @@ public class BuchungSchreibV1Bean implements AutoRestBean
     catch (UngueltigerParameter e)
     {
       return fehlerhafteEingabe(e);
+    }
+
+    Object verweigert = waechter(ein, trocken);
+    if (verweigert != null)
+    {
+      return verweigert;
     }
 
     if (teile == null)
@@ -263,7 +288,7 @@ public class BuchungSchreibV1Bean implements AutoRestBean
   @Doc(value = "Bucht Geld zwischen zwei Konten um und legt dabei beide Seiten an. "
       + "Felder: vonKonto, nachKonto, betrag (positiv), datum, buchungsart, zweck, "
       + "buchungsklasse, projekt, kommentar.",
-      example = "jverein/v1/buchung/transfer?vonKonto=4&nachKonto=7&betrag=250,00&datum=2026-08-12&buchungsart=42")
+      example = "POST jverein/v1/buchung/transfer?vonKonto=4&nachKonto=7&betrag=250,00&datum=2026-08-12&buchungsart=42")
   @Path("/jverein/v1/buchung/transfer$")
   public Object transfer()
   {
@@ -279,6 +304,12 @@ public class BuchungSchreibV1Bean implements AutoRestBean
     catch (UngueltigerParameter e)
     {
       return fehlerhafteEingabe(e);
+    }
+
+    Object verweigert = waechter(ein, trocken);
+    if (verweigert != null)
+    {
+      return verweigert;
     }
 
     List<String> befunde = TransferPlan.pruefe(angabe, LocalDate.now());
@@ -434,6 +465,23 @@ public class BuchungSchreibV1Bean implements AutoRestBean
     m.put("zweck", e.zweck());
     m.put("buchungsart_id", e.buchungsartId());
     return m;
+  }
+
+  /**
+   * Laesst einen Schreibversuch mit unschaedlicher Methode nicht durch.
+   * <p>
+   * Ein Probelauf darf per GET kommen - er schreibt nichts, und so bleibt das
+   * Erkunden der Schnittstelle im Browser moeglich.
+   *
+   * @return {@code null}, wenn weitergemacht werden darf.
+   */
+  private static Object waechter(Eingang ein, boolean trocken)
+  {
+    if (trocken || Methode.darfSchreiben(ein.methode()))
+    {
+      return null;
+    }
+    return Json.zu(Methode.abgelehnt(ein.methode(), ein.pfad()));
   }
 
   private static Object fehlerhafteEingabe(UngueltigerParameter e)
