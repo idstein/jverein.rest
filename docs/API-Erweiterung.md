@@ -421,30 +421,87 @@ unterscheidet beides schon: `?zweck=` liefert eine leere Zeichenkette, ein fehle
 Dev-Instanz nachgeprüft — `?zweck=` leert das Feld, `kommentar` blieb dabei stehen.
 Zwei Tests halten das Verhalten jetzt fest.
 
-### Stufe 3 — restliche Entitäten (~2 PT)
+### Prüf-Endpunkte (erledigt)
 
-Jahresabschluss (3 Datensätze), Wirtschaftsplan + Items (2 / 76), Anlagen (17).
-
-**Anlagen sind keine eigene Entität** — eine Anlage ist ein `Konto` mit den Afa-Feldern.
-Nicht auf die `2` filtern, sondern auf `Kontoart.ANLAGE`: das Enum hat ein explizites
-`getKey()`, die Keys sind nicht an die Ordinals gebunden. Eine hartkodierte `2` liefert
-bei Umnummerierung **still** das falsche Konto.
-
-`Wirtschaftsplan.getBezeichung()` trägt einen Tippfehler im Interface, während der
-Setter `setBezeichnung` heißt. Repariert JVerein das, ändert sich der API-Vertrag
-still — ein Grund mehr für explizite Feldnamen.
-
-### Prüf-Endpunkte (~0,5 PT)
-
-Read-only, keine Wächter:
+Read-only, keine Wächter. Drei Invarianten haben in der Datenbank keine
+Entsprechung — ein Geldtransit verbindet seine beiden Seiten durch nichts, eine
+Splitgruppe hält nur über `splitid` zusammen, ein Abrechnungslauf hat keine
+Summenspalte. Verletzungen bleiben deshalb unsichtbar, in der Oberfläche wie in
+der Datenbank.
 
 ```
-GET /jverein/v1/pruefung/geldtransit?jahr=   Salden je Jahr und Buchungsklasse
-GET /jverein/v1/pruefung/splits              strukturell defekte Gruppen
-GET /jverein/v1/pruefung/abrechnungslauf     Gegenbuchung vs. Einzelbuchungen
+GET /jverein/v1/pruefung                      alle drei
+GET /jverein/v1/pruefung/geldtransit?jahr=    Salden je Jahr und Buchungsklasse
+GET /jverein/v1/pruefung/splits               strukturell defekte Gruppen
+GET /jverein/v1/pruefung/abrechnungslauf      Gegenbuchung vs. Einzelbuchungen
 ```
 
-Genau diese drei Abfragen haben die realen Fehler gefunden.
+`ok` bezieht sich auf den Aufruf, nicht auf den Zustand der Daten — eine Prüfung,
+die Fehler findet, ist ein gelungener Aufruf. Der Zustand steht in `sauber`.
+
+**Gegen die Dev-Kopie gelaufen:**
+
+| Prüfung | Ergebnis |
+|---|---|
+| Geldtransit | 2022–2024 und 2026 ausgeglichen, **2025 −73,00** im Geschäftlichen Bereich bei 41 Buchungen |
+| Splitgruppen | 87 Gruppen, 0 defekt |
+| Abrechnungsläufe | 14 mit Buchungen, **4 unausgeglichen**: 5 (+5.096,00), 14 (+273,00), 51 (−37,00), 55 (+72,00) |
+
+Die Cent-Rundung ist hier nicht kosmetisch: die Jahre 2023 und 2024 zeigen roh
+eine Binärdrift von 4,6·10⁻¹² und 1,6·10⁻¹². Exakt verglichen wären sie Befunde.
+
+**Die Buchungsart des Geldtransits wird über den Namen gesucht**, nicht über eine
+ID — die ID ist je Verein anders (hier 14). Das Muster ist über `muster`
+überschreibbar, und welche Buchungsart getroffen wurde, steht in der Antwort.
+
+**Beim Abrechnungslauf wird nur der Saldo bewertet, nicht die Zusammensetzung.**
+Das ist der Unterschied zwischen einem brauchbaren und einem lästigen Prüfer: die
+Echtdaten enthalten Läufe mit einer Gegenbuchung und 524 Einzelbuchungen, aber
+auch zwei mit 47 bzw. 61 Buchungen ohne Sollbuchung — und die gehen auf. Wer die
+Zusammensetzung zur Regel macht, meldet sie fälschlich. Sie erscheinen jetzt als
+*Beobachtung* ohne Befund.
+
+Lauf 59 ist nicht mehr auffällig; die Korrektur an Buchung 7888 hat gewirkt.
+
+**Zur Aussagekraft der Null bei den Splits:** dass keine defekte Gruppe gemeldet
+wird, wurde nicht einfach geglaubt. Unabhängiges SQL gegen eine ältere Kopie
+findet dort zwei defekte Gruppen; auf der Dev-Kopie existieren die beteiligten
+Buchungen nicht mehr. Zusätzlich eine Positivkontrolle: eine neu angelegte Gruppe
+hebt die Zählung von 87 auf 88 und wird bewertet. Die *Erkennung* der Defektformen
+selbst ist durch Unit-Tests abgedeckt, nicht durch einen Lauf gegen echte Daten —
+dafür müsste man die Datenbank absichtlich beschädigen.
+
+### Stufe 3 — restliche Entitäten (erledigt, lesend)
+
+```
+GET /jverein/v1/jahresabschluss        3 Abschlüsse, mit Buchungszahl im Zeitraum
+GET /jverein/v1/wirtschaftsplan        2 Pläne, mit Postenzahl
+GET /jverein/v1/wirtschaftsplan/{id}   Posten und Summe je Art
+GET /jverein/v1/anlage                 17 Anlagen mit Afa-Feldern
+```
+
+**Warum lesend.** Einen Jahresabschluss anzulegen sperrt einen Zeitraum für alle
+weiteren Buchungen und erzeugt in JVerein zugleich die Abschreibungsbuchungen. Die
+AfA-Rechnung nachzubauen ist ausdrücklich ausgeschlossen — ein halb nachgebauter
+Abschluss wäre schlimmer als keiner. Und eine Anlage ist kein eigener Datensatz,
+sondern ein Konto mit AfA-Feldern; sie zu schreiben hieße dasselbe. Beides bleibt
+der Oberfläche vorbehalten. Was hier fehlt, fehlt bewusst; ein Aufrufer soll es
+aus der Dokumentation erfahren und nicht aus einem Fehlschlag.
+
+**Anlagen sind keine eigene Tabelle** — gefiltert wird auf `KONTO.KONTOART` mit dem
+Schlüssel aus `Kontoart.ANLAGE.getKey()`, nicht auf die 2. `getKey()` ist ein
+Methodenaufruf und keine einkopierte Konstante; anders als bei den int-Konstanten
+der Schlüsselklassen genügt das hier.
+
+Gegen unabhängiges SQL abgeglichen: Wirtschaftsplan 1 ergibt Art 0 = 1.000,00 und
+Art 1 = −520,00, Plan 2 ist ein leeres Budget. Die Zahl der Anlagen (17) und der
+Jahresabschlüsse (3) stimmt.
+
+**Der Vertrag der Schema-Probe ist mitgewachsen**: `ABRECHNUNGSLAUF`,
+`WIRTSCHAFTSPLAN`, `WIRTSCHAFTSPLANITEM`, die AfA-Spalten von `KONTO` und die
+übrigen Felder des Jahresabschlusses stehen jetzt darin. Die beiden Tests, die
+Spaltenliste und Abfragen in beide Richtungen zusammenhalten, decken sie mit ab.
+
 
 ---
 
